@@ -57,6 +57,56 @@ func TestChannelService_BulkAddChannelTags(t *testing.T) {
 	require.Equal(t, []string{"existing", "公益", "低价"}, unchanged.Tags)
 }
 
+func TestChannelService_BulkUpdateAutoSyncPattern(t *testing.T) {
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	createChannel := func(name string) *ent.Channel {
+		ch, err := client.Channel.Create().
+			SetType(channel.TypeOpenai).
+			SetName(name).
+			SetBaseURL("https://api.openai.com/v1").
+			SetCredentials(objects.ChannelCredentials{APIKey: name}).
+			SetSupportedModels([]string{"gpt-4"}).
+			SetDefaultTestModel("gpt-4").
+			Save(ctx)
+		require.NoError(t, err)
+		return ch
+	}
+
+	ch1 := createChannel("Bulk Pattern 1")
+	ch2 := createChannel("Bulk Pattern 2")
+
+	updatedIDs, err := svc.BulkUpdateAutoSyncPattern(ctx, []int{ch1.ID, ch2.ID}, "(?i)^claude.*")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []int{ch1.ID, ch2.ID}, updatedIDs)
+
+	updated1, err := client.Channel.Get(ctx, ch1.ID)
+	require.NoError(t, err)
+	require.Equal(t, "(?i)^claude.*", updated1.AutoSyncModelPattern)
+	updated2, err := client.Channel.Get(ctx, ch2.ID)
+	require.NoError(t, err)
+	require.Equal(t, "(?i)^claude.*", updated2.AutoSyncModelPattern)
+
+	// Deleted channel IDs are reported as not-updated instead of failing.
+	updatedIDs, err = svc.BulkUpdateAutoSyncPattern(ctx, []int{ch1.ID, 99999}, "^gpt.*")
+	require.NoError(t, err)
+	require.Equal(t, []int{ch1.ID}, updatedIDs)
+
+	unchanged, err := client.Channel.Get(ctx, ch2.ID)
+	require.NoError(t, err)
+	require.Equal(t, "(?i)^claude.*", unchanged.AutoSyncModelPattern)
+
+	// Invalid regex is rejected before touching any channel.
+	_, err = svc.BulkUpdateAutoSyncPattern(ctx, []int{ch1.ID}, "(")
+	require.Error(t, err)
+
+	// Empty ID list is rejected.
+	_, err = svc.BulkUpdateAutoSyncPattern(ctx, nil, "^gpt.*")
+	require.Error(t, err)
+}
+
 func TestChannelService_BulkRemoveChannelTags(t *testing.T) {
 	svc, client := setupTestChannelService(t)
 	defer client.Close()

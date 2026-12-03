@@ -217,10 +217,30 @@ type UnassociatedChannel {
   models: [String!]!
 }
 
+type ChannelModelDiscoveryFailure {
+  channelID: ID!
+  channelName: String!
+  error: String!
+}
+
+type ChannelModelSyncOutcome {
+  channelID: ID!
+  channelName: String!
+  success: Boolean!
+  error: String
+}
+
 extend type Model {
   editVersion: String! @goField(forceResolver: true)
   missingReferencePrices: [String!]! @goField(forceResolver: true)
   associatedChannelCount: Int! @goField(forceResolver: true)
+}
+
+type FetchAllUpstreamModelsResult {
+  scanned: Int!
+  succeeded: Int!
+  models: [String!]!
+  failures: [ChannelModelDiscoveryFailure!]!
 }
 
 extend type Query {
@@ -229,6 +249,7 @@ extend type Query {
   """
   previewChannelModelEntries(input: ChannelModelPreviewInput!): [ChannelModelEntry!]!
   fetchModels(input: FetchModelsInput!): FetchModelsPayload!
+  fetchAllUpstreamModels: FetchAllUpstreamModelsResult!
   queryModels(input: QueryModelsInput!): [ModelIdentityWithStatus!]!
   queryModelChannelConnections(
     associations: [ModelAssociationInput!]!

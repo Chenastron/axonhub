@@ -70,8 +70,10 @@ type ResolverRoot interface {
 	APIKey() APIKeyResolver
 	APIKeyProfileTemplate() APIKeyProfileTemplateResolver
 	Channel() ChannelResolver
+	ChannelModelDiscoveryFailure() ChannelModelDiscoveryFailureResolver
 	ChannelModelPrice() ChannelModelPriceResolver
 	ChannelModelPriceVersion() ChannelModelPriceVersionResolver
+	ChannelModelSyncOutcome() ChannelModelSyncOutcomeResolver
 	ChannelOverrideTemplate() ChannelOverrideTemplateResolver
 	ChannelProbe() ChannelProbeResolver
 	ChannelProbeData() ChannelProbeDataResolver
@@ -495,7 +497,16 @@ type ComplexityRoot struct {
 	}
 
 	ChannelModelAutoSyncSetting struct {
-		Frequency func(childComplexity int) int
+		CachedModels        func(childComplexity int) int
+		Frequency           func(childComplexity int) int
+		ModelPattern        func(childComplexity int) int
+		ModelSelectionDraft func(childComplexity int) int
+	}
+
+	ChannelModelDiscoveryFailure struct {
+		ChannelID   func(childComplexity int) int
+		ChannelName func(childComplexity int) int
+		Error       func(childComplexity int) int
 	}
 
 	ChannelModelEntry struct {
@@ -551,6 +562,13 @@ type ComplexityRoot struct {
 	ChannelModelPriceVersionEdge struct {
 		Cursor func(childComplexity int) int
 		Node   func(childComplexity int) int
+	}
+
+	ChannelModelSyncOutcome struct {
+		ChannelID   func(childComplexity int) int
+		ChannelName func(childComplexity int) int
+		Error       func(childComplexity int) int
+		Success     func(childComplexity int) int
 	}
 
 	ChannelOverrideTemplate struct {
@@ -906,6 +924,13 @@ type ComplexityRoot struct {
 		TokensCount     func(childComplexity int) int
 	}
 
+	FetchAllUpstreamModelsResult struct {
+		Failures  func(childComplexity int) int
+		Models    func(childComplexity int) int
+		Scanned   func(childComplexity int) int
+		Succeeded func(childComplexity int) int
+	}
+
 	FetchModelsPayload struct {
 		CodexCatalogSkippedReason func(childComplexity int) int
 		CodexCatalogVersion       func(childComplexity int) int
@@ -1146,6 +1171,8 @@ type ComplexityRoot struct {
 		BulkManageChannelTags                 func(childComplexity int, ids []*objects.GUID, addTags []string, removeTags []string) int
 		BulkRecoverChannels                   func(childComplexity int, ids []*objects.GUID) int
 		BulkRemoveChannelTags                 func(childComplexity int, ids []*objects.GUID, tags []string) int
+		BulkSyncChannelModels                 func(childComplexity int, ids []*objects.GUID, pattern *string) int
+		BulkUpdateAutoSyncPattern             func(childComplexity int, ids []*objects.GUID, pattern string) int
 		BulkUpdateChannelAutoDisable          func(childComplexity int, input biz.BulkUpdateChannelAutoDisableInput) int
 		BulkUpdateChannelOrdering             func(childComplexity int, input BulkUpdateChannelOrderingInput) int
 		CheckProviderQuotas                   func(childComplexity int) int
@@ -1731,6 +1758,7 @@ type ComplexityRoot struct {
 		DefaultDataStorageID            func(childComplexity int) int
 		FastestChannels                 func(childComplexity int, input FastestChannelsInput) int
 		FastestModels                   func(childComplexity int, input FastestChannelsInput) int
+		FetchAllUpstreamModels          func(childComplexity int) int
 		FetchModels                     func(childComplexity int, input biz.FetchModelsInput) int
 		GetCacheDiagnostics             func(childComplexity int, input *GetCacheDiagnosticsInput) int
 		Me                              func(childComplexity int) int
@@ -2518,6 +2546,9 @@ type ChannelResolver interface {
 	DisabledAPIKeys(ctx context.Context, obj *ent.Channel) ([]*objects.DisabledAPIKey, error)
 	LiveLimiterStats(ctx context.Context, obj *ent.Channel) (*ChannelLimiterStats, error)
 }
+type ChannelModelDiscoveryFailureResolver interface {
+	ChannelID(ctx context.Context, obj *biz.ChannelModelDiscoveryFailure) (*objects.GUID, error)
+}
 type ChannelModelPriceResolver interface {
 	ID(ctx context.Context, obj *ent.ChannelModelPrice) (*objects.GUID, error)
 
@@ -2527,6 +2558,9 @@ type ChannelModelPriceVersionResolver interface {
 	ID(ctx context.Context, obj *ent.ChannelModelPriceVersion) (*objects.GUID, error)
 
 	ChannelModelPriceID(ctx context.Context, obj *ent.ChannelModelPriceVersion) (*objects.GUID, error)
+}
+type ChannelModelSyncOutcomeResolver interface {
+	ChannelID(ctx context.Context, obj *biz.ChannelModelSyncOutcome) (*objects.GUID, error)
 }
 type ChannelOverrideTemplateResolver interface {
 	ID(ctx context.Context, obj *ent.ChannelOverrideTemplate) (*objects.GUID, error)
@@ -2578,6 +2612,8 @@ type MutationResolver interface {
 	BulkAddChannelTags(ctx context.Context, ids []*objects.GUID, tags []string) (bool, error)
 	BulkRemoveChannelTags(ctx context.Context, ids []*objects.GUID, tags []string) (bool, error)
 	BulkManageChannelTags(ctx context.Context, ids []*objects.GUID, addTags []string, removeTags []string) (bool, error)
+	BulkUpdateAutoSyncPattern(ctx context.Context, ids []*objects.GUID, pattern string) ([]*objects.GUID, error)
+	BulkSyncChannelModels(ctx context.Context, ids []*objects.GUID, pattern *string) ([]*biz.ChannelModelSyncOutcome, error)
 	TestChannel(ctx context.Context, input TestChannelInput) (*TestChannelPayload, error)
 	TestChannelAPIKeys(ctx context.Context, channelID objects.GUID, modelID *string) (*TestChannelAPIKeysPayload, error)
 	TestChannelAPIKey(ctx context.Context, channelID objects.GUID, key string, modelID *string) (*TestAPIKeyResult, error)
@@ -2812,6 +2848,7 @@ type QueryResolver interface {
 	ClaudeCodeSafeguardsSettings(ctx context.Context) (*biz.ClaudeCodeSafeguardsSettings, error)
 	PreviewChannelModelEntries(ctx context.Context, input ChannelModelPreviewInput) ([]*biz.ChannelModelEntry, error)
 	FetchModels(ctx context.Context, input biz.FetchModelsInput) (*FetchModelsPayload, error)
+	FetchAllUpstreamModels(ctx context.Context) (*biz.FetchAllUpstreamModelsResult, error)
 	QueryModels(ctx context.Context, input QueryModelsInput) ([]*biz.ModelIdentityWithStatus, error)
 	QueryModelChannelConnections(ctx context.Context, associations []*objects.ModelAssociation) ([]*biz.ModelChannelConnection, error)
 	QueryUnassociatedChannels(ctx context.Context) ([]*biz.UnassociatedChannel, error)
@@ -4479,12 +4516,49 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.ChannelModelAssociation.ModelID(childComplexity), true
 
+	case "ChannelModelAutoSyncSetting.cachedModels":
+		if e.complexity.ChannelModelAutoSyncSetting.CachedModels == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelAutoSyncSetting.CachedModels(childComplexity), true
 	case "ChannelModelAutoSyncSetting.frequency":
 		if e.complexity.ChannelModelAutoSyncSetting.Frequency == nil {
 			break
 		}
 
 		return e.complexity.ChannelModelAutoSyncSetting.Frequency(childComplexity), true
+	case "ChannelModelAutoSyncSetting.modelPattern":
+		if e.complexity.ChannelModelAutoSyncSetting.ModelPattern == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelAutoSyncSetting.ModelPattern(childComplexity), true
+	case "ChannelModelAutoSyncSetting.modelSelectionDraft":
+		if e.complexity.ChannelModelAutoSyncSetting.ModelSelectionDraft == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelAutoSyncSetting.ModelSelectionDraft(childComplexity), true
+
+	case "ChannelModelDiscoveryFailure.channelID":
+		if e.complexity.ChannelModelDiscoveryFailure.ChannelID == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelDiscoveryFailure.ChannelID(childComplexity), true
+	case "ChannelModelDiscoveryFailure.channelName":
+		if e.complexity.ChannelModelDiscoveryFailure.ChannelName == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelDiscoveryFailure.ChannelName(childComplexity), true
+	case "ChannelModelDiscoveryFailure.error":
+		if e.complexity.ChannelModelDiscoveryFailure.Error == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelDiscoveryFailure.Error(childComplexity), true
 
 	case "ChannelModelEntry.actualModel":
 		if e.complexity.ChannelModelEntry.ActualModel == nil {
@@ -4696,6 +4770,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.ChannelModelPriceVersionEdge.Node(childComplexity), true
+
+	case "ChannelModelSyncOutcome.channelID":
+		if e.complexity.ChannelModelSyncOutcome.ChannelID == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelSyncOutcome.ChannelID(childComplexity), true
+	case "ChannelModelSyncOutcome.channelName":
+		if e.complexity.ChannelModelSyncOutcome.ChannelName == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelSyncOutcome.ChannelName(childComplexity), true
+	case "ChannelModelSyncOutcome.error":
+		if e.complexity.ChannelModelSyncOutcome.Error == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelSyncOutcome.Error(childComplexity), true
+	case "ChannelModelSyncOutcome.success":
+		if e.complexity.ChannelModelSyncOutcome.Success == nil {
+			break
+		}
+
+		return e.complexity.ChannelModelSyncOutcome.Success(childComplexity), true
 
 	case "ChannelOverrideTemplate.bodyOverrideOperations":
 		if e.complexity.ChannelOverrideTemplate.BodyOverrideOperations == nil {
@@ -5992,6 +6091,30 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.complexity.FastestModel.TokensCount(childComplexity), true
 
+	case "FetchAllUpstreamModelsResult.failures":
+		if e.complexity.FetchAllUpstreamModelsResult.Failures == nil {
+			break
+		}
+
+		return e.complexity.FetchAllUpstreamModelsResult.Failures(childComplexity), true
+	case "FetchAllUpstreamModelsResult.models":
+		if e.complexity.FetchAllUpstreamModelsResult.Models == nil {
+			break
+		}
+
+		return e.complexity.FetchAllUpstreamModelsResult.Models(childComplexity), true
+	case "FetchAllUpstreamModelsResult.scanned":
+		if e.complexity.FetchAllUpstreamModelsResult.Scanned == nil {
+			break
+		}
+
+		return e.complexity.FetchAllUpstreamModelsResult.Scanned(childComplexity), true
+	case "FetchAllUpstreamModelsResult.succeeded":
+		if e.complexity.FetchAllUpstreamModelsResult.Succeeded == nil {
+			break
+		}
+
+		return e.complexity.FetchAllUpstreamModelsResult.Succeeded(childComplexity), true
 	case "FetchModelsPayload.codexCatalogSkippedReason":
 		if e.complexity.FetchModelsPayload.CodexCatalogSkippedReason == nil {
 			break
@@ -7071,6 +7194,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Mutation.BulkRemoveChannelTags(childComplexity, args["ids"].([]*objects.GUID), args["tags"].([]string)), true
+	case "Mutation.bulkSyncChannelModels":
+		if e.complexity.Mutation.BulkSyncChannelModels == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_bulkSyncChannelModels_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.BulkSyncChannelModels(childComplexity, args["ids"].([]*objects.GUID), args["pattern"].(*string)), true
+	case "Mutation.bulkUpdateAutoSyncPattern":
+		if e.complexity.Mutation.BulkUpdateAutoSyncPattern == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_bulkUpdateAutoSyncPattern_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.BulkUpdateAutoSyncPattern(childComplexity, args["ids"].([]*objects.GUID), args["pattern"].(string)), true
 	case "Mutation.bulkUpdateChannelAutoDisable":
 		if e.complexity.Mutation.BulkUpdateChannelAutoDisable == nil {
 			break
@@ -10293,6 +10438,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.complexity.Query.FastestModels(childComplexity, args["input"].(FastestChannelsInput)), true
+	case "Query.fetchAllUpstreamModels":
+		if e.complexity.Query.FetchAllUpstreamModels == nil {
+			break
+		}
+
+		return e.complexity.Query.FetchAllUpstreamModels(childComplexity), true
 	case "Query.fetchModels":
 		if e.complexity.Query.FetchModels == nil {
 			break
@@ -14528,6 +14679,38 @@ func (ec *executionContext) field_Mutation_bulkRemoveChannelTags_args(ctx contex
 		return nil, err
 	}
 	args["tags"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_bulkSyncChannelModels_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "ids", ec.unmarshalNID2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUIDᚄ)
+	if err != nil {
+		return nil, err
+	}
+	args["ids"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "pattern", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["pattern"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_bulkUpdateAutoSyncPattern_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "ids", ec.unmarshalNID2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUIDᚄ)
+	if err != nil {
+		return nil, err
+	}
+	args["ids"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "pattern", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["pattern"] = arg1
 	return args, nil
 }
 
@@ -26018,6 +26201,180 @@ func (ec *executionContext) fieldContext_ChannelModelAutoSyncSetting_frequency(_
 	return fc, nil
 }
 
+func (ec *executionContext) _ChannelModelAutoSyncSetting_modelPattern(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelAutoSyncSetting) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelAutoSyncSetting_modelPattern,
+		func(ctx context.Context) (any, error) {
+			return obj.ModelPattern, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelAutoSyncSetting_modelPattern(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelAutoSyncSetting",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelAutoSyncSetting_modelSelectionDraft(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelAutoSyncSetting) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelAutoSyncSetting_modelSelectionDraft,
+		func(ctx context.Context) (any, error) {
+			return obj.ModelSelectionDraft, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelAutoSyncSetting_modelSelectionDraft(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelAutoSyncSetting",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelAutoSyncSetting_cachedModels(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelAutoSyncSetting) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelAutoSyncSetting_cachedModels,
+		func(ctx context.Context) (any, error) {
+			return obj.CachedModels, nil
+		},
+		nil,
+		ec.marshalOString2ᚕstringᚄ,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelAutoSyncSetting_cachedModels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelAutoSyncSetting",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelDiscoveryFailure_channelID(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelDiscoveryFailure) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelDiscoveryFailure_channelID,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.ChannelModelDiscoveryFailure().ChannelID(ctx, obj)
+		},
+		nil,
+		ec.marshalNID2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelDiscoveryFailure_channelID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelDiscoveryFailure",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelDiscoveryFailure_channelName(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelDiscoveryFailure) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelDiscoveryFailure_channelName,
+		func(ctx context.Context) (any, error) {
+			return obj.ChannelName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelDiscoveryFailure_channelName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelDiscoveryFailure",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelDiscoveryFailure_error(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelDiscoveryFailure) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelDiscoveryFailure_error,
+		func(ctx context.Context) (any, error) {
+			return obj.Error, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelDiscoveryFailure_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelDiscoveryFailure",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChannelModelEntry_requestModel(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelEntry) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -27201,6 +27558,122 @@ func (ec *executionContext) fieldContext_ChannelModelPriceVersionEdge_cursor(_ c
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Cursor does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelSyncOutcome_channelID(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelSyncOutcome) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelSyncOutcome_channelID,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.ChannelModelSyncOutcome().ChannelID(ctx, obj)
+		},
+		nil,
+		ec.marshalNID2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUID,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelSyncOutcome_channelID(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelSyncOutcome",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelSyncOutcome_channelName(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelSyncOutcome) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelSyncOutcome_channelName,
+		func(ctx context.Context) (any, error) {
+			return obj.ChannelName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelSyncOutcome_channelName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelSyncOutcome",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelSyncOutcome_success(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelSyncOutcome) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelSyncOutcome_success,
+		func(ctx context.Context) (any, error) {
+			return obj.Success, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelSyncOutcome_success(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelSyncOutcome",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ChannelModelSyncOutcome_error(ctx context.Context, field graphql.CollectedField, obj *biz.ChannelModelSyncOutcome) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ChannelModelSyncOutcome_error,
+		func(ctx context.Context) (any, error) {
+			return obj.Error, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ChannelModelSyncOutcome_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChannelModelSyncOutcome",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -33780,6 +34253,130 @@ func (ec *executionContext) fieldContext_FastestModel_confidenceLevel(_ context.
 	return fc, nil
 }
 
+func (ec *executionContext) _FetchAllUpstreamModelsResult_scanned(ctx context.Context, field graphql.CollectedField, obj *biz.FetchAllUpstreamModelsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FetchAllUpstreamModelsResult_scanned,
+		func(ctx context.Context) (any, error) {
+			return obj.Scanned, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FetchAllUpstreamModelsResult_scanned(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FetchAllUpstreamModelsResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FetchAllUpstreamModelsResult_succeeded(ctx context.Context, field graphql.CollectedField, obj *biz.FetchAllUpstreamModelsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FetchAllUpstreamModelsResult_succeeded,
+		func(ctx context.Context) (any, error) {
+			return obj.Succeeded, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FetchAllUpstreamModelsResult_succeeded(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FetchAllUpstreamModelsResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FetchAllUpstreamModelsResult_models(ctx context.Context, field graphql.CollectedField, obj *biz.FetchAllUpstreamModelsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FetchAllUpstreamModelsResult_models,
+		func(ctx context.Context) (any, error) {
+			return obj.Models, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FetchAllUpstreamModelsResult_models(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FetchAllUpstreamModelsResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FetchAllUpstreamModelsResult_failures(ctx context.Context, field graphql.CollectedField, obj *biz.FetchAllUpstreamModelsResult) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FetchAllUpstreamModelsResult_failures,
+		func(ctx context.Context) (any, error) {
+			return obj.Failures, nil
+		},
+		nil,
+		ec.marshalNChannelModelDiscoveryFailure2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelDiscoveryFailureᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FetchAllUpstreamModelsResult_failures(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FetchAllUpstreamModelsResult",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "channelID":
+				return ec.fieldContext_ChannelModelDiscoveryFailure_channelID(ctx, field)
+			case "channelName":
+				return ec.fieldContext_ChannelModelDiscoveryFailure_channelName(ctx, field)
+			case "error":
+				return ec.fieldContext_ChannelModelDiscoveryFailure_error(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ChannelModelDiscoveryFailure", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _FetchModelsPayload_models(ctx context.Context, field graphql.CollectedField, obj *FetchModelsPayload) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -38731,6 +39328,98 @@ func (ec *executionContext) fieldContext_Mutation_bulkManageChannelTags(ctx cont
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_bulkManageChannelTags_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_bulkUpdateAutoSyncPattern(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_bulkUpdateAutoSyncPattern,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().BulkUpdateAutoSyncPattern(ctx, fc.Args["ids"].([]*objects.GUID), fc.Args["pattern"].(string))
+		},
+		nil,
+		ec.marshalNID2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋobjectsᚐGUIDᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_bulkUpdateAutoSyncPattern(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_bulkUpdateAutoSyncPattern_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_bulkSyncChannelModels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Mutation_bulkSyncChannelModels,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.resolvers.Mutation().BulkSyncChannelModels(ctx, fc.Args["ids"].([]*objects.GUID), fc.Args["pattern"].(*string))
+		},
+		nil,
+		ec.marshalNChannelModelSyncOutcome2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelSyncOutcomeᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Mutation_bulkSyncChannelModels(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "channelID":
+				return ec.fieldContext_ChannelModelSyncOutcome_channelID(ctx, field)
+			case "channelName":
+				return ec.fieldContext_ChannelModelSyncOutcome_channelName(ctx, field)
+			case "success":
+				return ec.fieldContext_ChannelModelSyncOutcome_success(ctx, field)
+			case "error":
+				return ec.fieldContext_ChannelModelSyncOutcome_error(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ChannelModelSyncOutcome", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_bulkSyncChannelModels_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -57045,6 +57734,45 @@ func (ec *executionContext) fieldContext_Query_fetchModels(ctx context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_fetchAllUpstreamModels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_fetchAllUpstreamModels,
+		func(ctx context.Context) (any, error) {
+			return ec.resolvers.Query().FetchAllUpstreamModels(ctx)
+		},
+		nil,
+		ec.marshalNFetchAllUpstreamModelsResult2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐFetchAllUpstreamModelsResult,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_fetchAllUpstreamModels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "scanned":
+				return ec.fieldContext_FetchAllUpstreamModelsResult_scanned(ctx, field)
+			case "succeeded":
+				return ec.fieldContext_FetchAllUpstreamModelsResult_succeeded(ctx, field)
+			case "models":
+				return ec.fieldContext_FetchAllUpstreamModelsResult_models(ctx, field)
+			case "failures":
+				return ec.fieldContext_FetchAllUpstreamModelsResult_failures(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FetchAllUpstreamModelsResult", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_queryModels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -64348,6 +65076,12 @@ func (ec *executionContext) fieldContext_SystemChannelSettings_autoSync(_ contex
 			switch field.Name {
 			case "frequency":
 				return ec.fieldContext_ChannelModelAutoSyncSetting_frequency(ctx, field)
+			case "modelPattern":
+				return ec.fieldContext_ChannelModelAutoSyncSetting_modelPattern(ctx, field)
+			case "modelSelectionDraft":
+				return ec.fieldContext_ChannelModelAutoSyncSetting_modelSelectionDraft(ctx, field)
+			case "cachedModels":
+				return ec.fieldContext_ChannelModelAutoSyncSetting_cachedModels(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ChannelModelAutoSyncSetting", field.Name)
 		},
@@ -95640,7 +96374,7 @@ func (ec *executionContext) unmarshalInputUpdateChannelModelAutoSyncSettingInput
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"frequency"}
+	fieldsInOrder := [...]string{"frequency", "modelPattern", "modelSelectionDraft", "cachedModels"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -95654,6 +96388,27 @@ func (ec *executionContext) unmarshalInputUpdateChannelModelAutoSyncSettingInput
 				return it, err
 			}
 			it.Frequency = data
+		case "modelPattern":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("modelPattern"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ModelPattern = data
+		case "modelSelectionDraft":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("modelSelectionDraft"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ModelSelectionDraft = data
+		case "cachedModels":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("cachedModels"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.CachedModels = data
 		}
 	}
 
@@ -105035,6 +105790,92 @@ func (ec *executionContext) _ChannelModelAutoSyncSetting(ctx context.Context, se
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "modelPattern":
+			out.Values[i] = ec._ChannelModelAutoSyncSetting_modelPattern(ctx, field, obj)
+		case "modelSelectionDraft":
+			out.Values[i] = ec._ChannelModelAutoSyncSetting_modelSelectionDraft(ctx, field, obj)
+		case "cachedModels":
+			out.Values[i] = ec._ChannelModelAutoSyncSetting_cachedModels(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var channelModelDiscoveryFailureImplementors = []string{"ChannelModelDiscoveryFailure"}
+
+func (ec *executionContext) _ChannelModelDiscoveryFailure(ctx context.Context, sel ast.SelectionSet, obj *biz.ChannelModelDiscoveryFailure) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, channelModelDiscoveryFailureImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChannelModelDiscoveryFailure")
+		case "channelID":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._ChannelModelDiscoveryFailure_channelID(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "channelName":
+			out.Values[i] = ec._ChannelModelDiscoveryFailure_channelName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "error":
+			out.Values[i] = ec._ChannelModelDiscoveryFailure_error(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -105642,6 +106483,88 @@ func (ec *executionContext) _ChannelModelPriceVersionEdge(ctx context.Context, s
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var channelModelSyncOutcomeImplementors = []string{"ChannelModelSyncOutcome"}
+
+func (ec *executionContext) _ChannelModelSyncOutcome(ctx context.Context, sel ast.SelectionSet, obj *biz.ChannelModelSyncOutcome) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, channelModelSyncOutcomeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChannelModelSyncOutcome")
+		case "channelID":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._ChannelModelSyncOutcome_channelID(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "channelName":
+			out.Values[i] = ec._ChannelModelSyncOutcome_channelName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "success":
+			out.Values[i] = ec._ChannelModelSyncOutcome_success(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "error":
+			out.Values[i] = ec._ChannelModelSyncOutcome_error(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -108610,6 +109533,60 @@ func (ec *executionContext) _FastestModel(ctx context.Context, sel ast.Selection
 	return out
 }
 
+var fetchAllUpstreamModelsResultImplementors = []string{"FetchAllUpstreamModelsResult"}
+
+func (ec *executionContext) _FetchAllUpstreamModelsResult(ctx context.Context, sel ast.SelectionSet, obj *biz.FetchAllUpstreamModelsResult) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, fetchAllUpstreamModelsResultImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FetchAllUpstreamModelsResult")
+		case "scanned":
+			out.Values[i] = ec._FetchAllUpstreamModelsResult_scanned(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "succeeded":
+			out.Values[i] = ec._FetchAllUpstreamModelsResult_succeeded(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "models":
+			out.Values[i] = ec._FetchAllUpstreamModelsResult_models(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failures":
+			out.Values[i] = ec._FetchAllUpstreamModelsResult_failures(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var fetchModelsPayloadImplementors = []string{"FetchModelsPayload"}
 
 func (ec *executionContext) _FetchModelsPayload(ctx context.Context, sel ast.SelectionSet, obj *FetchModelsPayload) graphql.Marshaler {
@@ -110376,6 +111353,20 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "bulkManageChannelTags":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_bulkManageChannelTags(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "bulkUpdateAutoSyncPattern":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_bulkUpdateAutoSyncPattern(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "bulkSyncChannelModels":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_bulkSyncChannelModels(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
@@ -116723,6 +117714,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_fetchModels(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "fetchAllUpstreamModels":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_fetchAllUpstreamModels(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -126152,6 +127165,60 @@ func (ec *executionContext) marshalNChannelModelAutoSyncSetting2githubᚗcomᚋl
 	return ec._ChannelModelAutoSyncSetting(ctx, sel, &v)
 }
 
+func (ec *executionContext) marshalNChannelModelDiscoveryFailure2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelDiscoveryFailureᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.ChannelModelDiscoveryFailure) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNChannelModelDiscoveryFailure2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelDiscoveryFailure(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNChannelModelDiscoveryFailure2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelDiscoveryFailure(ctx context.Context, sel ast.SelectionSet, v *biz.ChannelModelDiscoveryFailure) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ChannelModelDiscoveryFailure(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNChannelModelEntry2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelEntry(ctx context.Context, sel ast.SelectionSet, v biz.ChannelModelEntry) graphql.Marshaler {
 	return ec._ChannelModelEntry(ctx, sel, &v)
 }
@@ -126373,6 +127440,60 @@ func (ec *executionContext) unmarshalNChannelModelPriceVersionWhereInput2ᚖgith
 func (ec *executionContext) unmarshalNChannelModelPriceWhereInput2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐChannelModelPriceWhereInput(ctx context.Context, v any) (*ent.ChannelModelPriceWhereInput, error) {
 	res, err := ec.unmarshalInputChannelModelPriceWhereInput(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNChannelModelSyncOutcome2ᚕᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelSyncOutcomeᚄ(ctx context.Context, sel ast.SelectionSet, v []*biz.ChannelModelSyncOutcome) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNChannelModelSyncOutcome2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelSyncOutcome(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNChannelModelSyncOutcome2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐChannelModelSyncOutcome(ctx context.Context, sel ast.SelectionSet, v *biz.ChannelModelSyncOutcome) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ChannelModelSyncOutcome(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNChannelOrderField2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋentᚐChannelOrderField(ctx context.Context, v any) (*ent.ChannelOrderField, error) {
@@ -127760,6 +128881,20 @@ func (ec *executionContext) marshalNFastestModel2ᚖgithubᚗcomᚋloopljᚋaxon
 		return graphql.Null
 	}
 	return ec._FastestModel(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNFetchAllUpstreamModelsResult2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐFetchAllUpstreamModelsResult(ctx context.Context, sel ast.SelectionSet, v biz.FetchAllUpstreamModelsResult) graphql.Marshaler {
+	return ec._FetchAllUpstreamModelsResult(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNFetchAllUpstreamModelsResult2ᚖgithubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐFetchAllUpstreamModelsResult(ctx context.Context, sel ast.SelectionSet, v *biz.FetchAllUpstreamModelsResult) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._FetchAllUpstreamModelsResult(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNFetchModelsInput2githubᚗcomᚋloopljᚋaxonhubᚋinternalᚋserverᚋbizᚐFetchModelsInput(ctx context.Context, v any) (biz.FetchModelsInput, error) {

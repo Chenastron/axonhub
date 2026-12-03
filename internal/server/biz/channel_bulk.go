@@ -13,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
 	"github.com/looplj/axonhub/internal/pkg/xerrors"
+	"github.com/looplj/axonhub/internal/pkg/xregexp"
 )
 
 // ChannelOrderingItem represents a channel ordering update.
@@ -436,6 +437,57 @@ func (svc *ChannelService) BulkManageChannelTags(ctx context.Context, ids []int,
 // existing tags and avoiding duplicates.
 func (svc *ChannelService) BulkAddChannelTags(ctx context.Context, ids []int, tags []string) error {
 	return svc.BulkManageChannelTags(ctx, ids, tags, nil)
+}
+
+// BulkUpdateAutoSyncPattern writes the same auto-sync model pattern to many
+// channels in one statement and returns the IDs of the channels that actually
+// received it. A bulk apply over dozens of channels must not go through
+// per-channel updateChannel requests: each of those opens its own transaction
+// and publishes its own cache refresh, which makes the caller appear stuck
+// in "saving" for the whole batch.
+func (svc *ChannelService) BulkUpdateAutoSyncPattern(ctx context.Context, ids []int, pattern string) ([]int, error) {
+	if len(ids) == 0 {
+		return nil, xerrors.ValidationError("channel IDs are required")
+	}
+
+	if err := xregexp.ValidateRegex(pattern); err != nil {
+		return nil, xerrors.ValidationError(fmt.Sprintf("invalid auto sync model pattern: %s", err.Error()))
+	}
+
+	client := svc.entFromContext(ctx)
+
+	// Only channels that still exist receive the pattern; deleted IDs are
+	// reported as not-updated so the caller can surface or retry them.
+	existing, err := client.Channel.Query().
+		Where(channel.IDIn(ids...)).
+		Select(channel.FieldID).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load channels for auto sync pattern update: %w", err)
+	}
+
+	if len(existing) == 0 {
+		return []int{}, nil
+	}
+
+	existingIDs := lo.Map(existing, func(ch *ent.Channel, _ int) int { return ch.ID })
+
+	if _, err := client.Channel.Update().
+		Where(channel.IDIn(existingIDs...)).
+		SetAutoSyncModelPattern(pattern).
+		Save(ctx); err != nil {
+		return nil, fmt.Errorf("failed to bulk update auto sync model pattern: %w", err)
+	}
+
+	log.Info(ctx, "bulk updated channel auto sync pattern",
+		log.Int("updated", len(existingIDs)),
+		log.Int("requested", len(ids)))
+
+	// One refresh for the whole batch; reloadChannelsAfterCommit defers the
+	// publish until the GraphQL Transactioner's transaction commits.
+	svc.reloadChannelsAfterCommit(ctx)
+
+	return existingIDs, nil
 }
 
 // BulkRemoveChannelTags removes the specified tags from multiple channels.

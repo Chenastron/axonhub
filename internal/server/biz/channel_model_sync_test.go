@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +49,74 @@ func (s *channelSyncNotifierSpy) Notify(_ context.Context, event live.CacheEvent
 	s.events = append(s.events, event)
 
 	return nil
+}
+
+func TestChannelService_BulkSyncChannelModels(t *testing.T) {
+	var fetchCount atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetchCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"bulk-synced-model"},{"id":"extra-model"}]}`))
+	}))
+	defer server.Close()
+
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	svc.httpClient = httpclient.NewHttpClientWithClient(server.Client())
+	createChannel := func(name string) *ent.Channel {
+		ch, err := client.Channel.Create().
+			SetType(channel.TypeOpenai).
+			SetName(name).
+			SetBaseURL(server.URL).
+			SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+			SetSupportedModels([]string{"bulk-synced-model"}).
+			SetDefaultTestModel("bulk-synced-model").
+			Save(ctx)
+		require.NoError(t, err)
+		return ch
+	}
+
+	ch1 := createChannel("Bulk Sync 1")
+	ch2 := createChannel("Bulk Sync 2")
+
+	outcomes, err := svc.BulkSyncChannelModels(ctx, []int{ch1.ID, ch2.ID}, nil)
+	require.NoError(t, err)
+	require.Len(t, outcomes, 2)
+	for _, outcome := range outcomes {
+		require.True(t, outcome.Success, outcome.Error)
+		require.True(t, outcome.changed)
+	}
+	require.EqualValues(t, 2, fetchCount.Load(), "one upstream fetch per channel")
+
+	updated1, err := client.Channel.Get(ctx, ch1.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"bulk-synced-model", "extra-model"}, updated1.SupportedModels)
+	updated2, err := client.Channel.Get(ctx, ch2.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"bulk-synced-model", "extra-model"}, updated2.SupportedModels)
+
+	// Pattern override filters the fetched models before they are stored. Note
+	// xregexp anchors patterns, so "extra.*" full-matches "extra-model".
+	outcomes, err = svc.BulkSyncChannelModels(ctx, []int{ch1.ID}, lo.ToPtr("extra.*"))
+	require.NoError(t, err)
+	require.Len(t, outcomes, 1)
+	require.True(t, outcomes[0].Success, outcomes[0].Error)
+
+	filtered, err := client.Channel.Get(ctx, ch1.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"extra-model"}, filtered.SupportedModels)
+
+	// Invalid pattern is rejected before any fetch happens.
+	fetchCount.Store(0)
+	_, err = svc.BulkSyncChannelModels(ctx, []int{ch1.ID}, lo.ToPtr("("))
+	require.Error(t, err)
+	require.EqualValues(t, 0, fetchCount.Load())
+
+	// Empty ID list is rejected.
+	_, err = svc.BulkSyncChannelModels(ctx, nil, nil)
+	require.Error(t, err)
 }
 
 func TestChannelService_SyncChannelModelsAutoConfiguresMissingPrices(t *testing.T) {
@@ -823,6 +892,75 @@ func TestChannelService_SyncChannelModelsKeepsManualModelsSavedDuringFetch(t *te
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"auto-a", "auto-c", "concurrent-manual"}, persisted.SupportedModels)
 	require.Equal(t, []string{"concurrent-manual"}, persisted.ManualModels)
+}
+
+func TestChannelService_SyncChannelModelsClearsToZeroModelsWhenFilteredEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4"},{"id":"gpt-3.5-turbo"}]}`))
+	}))
+	defer server.Close()
+
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	svc.httpClient = httpclient.NewHttpClientWithClient(server.Client())
+
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Sync to zero models").
+		SetBaseURL(server.URL).
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels([]string{"gpt-4", "gpt-3.5-turbo"}).
+		SetAutoSyncSupportedModels(true).
+		SetAutoSyncModelPattern("(?i)^claude.*").
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	updated, err := svc.SyncChannelModels(ctx, ch.ID, nil)
+	require.NoError(t, err)
+	require.Empty(t, updated.SupportedModels)
+
+	persisted, err := client.Channel.Get(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Empty(t, persisted.SupportedModels)
+}
+
+func TestChannelService_SyncChannelModelsPreservesModelsWhenUpstreamEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer server.Close()
+
+	svc, client := setupTestChannelService(t)
+	defer client.Close()
+
+	ctx := authz.WithTestBypass(ent.NewContext(context.Background(), client))
+	svc.httpClient = httpclient.NewHttpClientWithClient(server.Client())
+
+	existingModels := []string{"gpt-4", "gpt-3.5-turbo"}
+	ch, err := client.Channel.Create().
+		SetType(channel.TypeOpenai).
+		SetName("Sync with empty upstream").
+		SetBaseURL(server.URL).
+		SetCredentials(objects.ChannelCredentials{APIKey: "test-key"}).
+		SetSupportedModels(existingModels).
+		SetAutoSyncSupportedModels(true).
+		SetAutoSyncModelPattern("(?i)^claude.*").
+		SetDefaultTestModel("gpt-4").
+		Save(ctx)
+	require.NoError(t, err)
+
+	updated, err := svc.SyncChannelModels(ctx, ch.ID, nil)
+	require.NoError(t, err)
+	require.ElementsMatch(t, existingModels, updated.SupportedModels)
+
+	persisted, err := client.Channel.Get(ctx, ch.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, existingModels, persisted.SupportedModels)
 }
 
 func TestPreserveManualModels(t *testing.T) {

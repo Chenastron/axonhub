@@ -18,6 +18,7 @@ type ChannelsDialogType =
   | 'bulkImport'
   | 'archive'
   | 'bulkOrdering'
+  | 'bulkAutoSyncPattern'
   | 'bulkArchive'
   | 'bulkDisable'
   | 'bulkEnable'

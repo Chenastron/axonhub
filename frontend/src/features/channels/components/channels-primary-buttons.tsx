@@ -1,6 +1,7 @@
-import { IconPlus, IconUpload, IconArrowsSort, IconSettings, IconScale, IconTemplate } from '@tabler/icons-react';
-import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
+import { IconPlus, IconUpload, IconArrowsSort, IconSettings, IconScale, IconTemplate, IconFilter } from '@tabler/icons-react';
+import { ListPlus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { PermissionGuard } from '@/components/permission-guard';
 import { revealFocusedHorizontalButton, useHorizontalScroll } from '@/hooks/use-horizontal-scroll';
@@ -52,6 +53,15 @@ export function ChannelsPrimaryButtons() {
           {/* Bulk Ordering - requires write_channels permission */}
           <Button variant='outline' className='shrink-0 space-x-1' onClick={() => setOpen('bulkOrdering')}>
             <span>{t('channels.orderChannels')}</span> <IconArrowsSort size={18} />
+          </Button>
+
+          <Button
+            variant='outline'
+            className='shrink-0 space-x-1'
+            onClick={() => setOpen('bulkAutoSyncPattern')}
+            data-testid='bulk-auto-sync-pattern-button'
+          >
+            <span>{t('channels.bulkAutoSyncPattern.action')}</span> <IconFilter size={18} />
           </Button>
 
           {/* Add Channel - requires write_channels permission */}

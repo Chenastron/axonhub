@@ -520,6 +520,25 @@ const UPDATE_CHANNEL_MUTATION = `${CHANNEL_FIELDS_FRAGMENT}
   }
 `;
 
+// Single round trip for applying the same pattern to every auto-sync channel.
+const BULK_UPDATE_AUTO_SYNC_PATTERN_MUTATION = `
+  mutation BulkUpdateAutoSyncPattern($ids: [ID!]!, $pattern: String!) {
+    bulkUpdateAutoSyncPattern(ids: $ids, pattern: $pattern)
+  }
+`;
+
+// Server fans out the per-channel upstream model fetches concurrently.
+const BULK_SYNC_CHANNEL_MODELS_MUTATION = `
+  mutation BulkSyncChannelModels($ids: [ID!]!, $pattern: String) {
+    bulkSyncChannelModels(ids: $ids, pattern: $pattern) {
+      channelID
+      channelName
+      success
+      error
+    }
+  }
+`;
+
 // Server-side settings patch: absent fields keep their stored values, so the
 // caller does not need to refetch and re-submit the whole settings object.
 const UPDATE_CHANNEL_SETTINGS_MUTATION = `${CHANNEL_FIELDS_FRAGMENT}
@@ -1003,6 +1022,9 @@ const ALL_CHANNEL_SUMMARYS_QUERY = `
       baseURL
       orderingWeight
       tags
+      autoSyncSupportedModels
+      autoSyncModelPattern
+      supportedModels
       endpoints {
         apiFormat
         path
@@ -1110,6 +1132,21 @@ const FETCH_MODELS_QUERY = `
         source
       }
       codexCatalogSkippedReason
+    }
+  }
+`;
+
+const FETCH_ALL_UPSTREAM_MODELS_QUERY = `
+  query FetchAllUpstreamModels {
+    fetchAllUpstreamModels {
+      scanned
+      succeeded
+      models
+      failures {
+        channelID
+        channelName
+        error
+      }
     }
   }
 `;
@@ -1357,6 +1394,7 @@ const CHANNEL_QUERY_LIST_NODE_BASE_SELECTION = `
           baseURL
           name
           status
+          autoSyncSupportedModels
           defaultTestModel
           errorMessage
           disabledAPIKeys {
@@ -1733,6 +1771,41 @@ export function useBulkCreateChannels() {
 async function updateChannelRequest(id: string, input: UpdateChannelInput): Promise<Channel> {
   const data = await graphqlRequest<{ updateChannel: Channel }>(UPDATE_CHANNEL_MUTATION, { id, input });
   return channelSchema.parse(data.updateChannel);
+}
+
+/**
+ * Applies the same auto-sync model pattern to many channels in one request.
+ * Returns the IDs of the channels that actually received the pattern, so the
+ * caller can compute which ones failed (e.g. deleted concurrently).
+ */
+export async function bulkUpdateAutoSyncPatternRequest(ids: string[], pattern: string): Promise<string[]> {
+  const data = await graphqlRequest<{ bulkUpdateAutoSyncPattern: string[] }>(BULK_UPDATE_AUTO_SYNC_PATTERN_MUTATION, {
+    ids,
+    pattern,
+  });
+  return data.bulkUpdateAutoSyncPattern;
+}
+
+export type BulkSyncChannelModelsOutcome = {
+  channelID: string;
+  channelName: string;
+  success: boolean;
+  error?: string | null;
+};
+
+/**
+ * Syncs the model list of many channels in one request; the server fans out
+ * the upstream model fetches concurrently (same pattern as fetchAllUpstream).
+ */
+export async function bulkSyncChannelModelsRequest(input: {
+  ids: string[];
+  pattern?: string;
+}): Promise<BulkSyncChannelModelsOutcome[]> {
+  const data = await graphqlRequest<{ bulkSyncChannelModels: BulkSyncChannelModelsOutcome[] }>(
+    BULK_SYNC_CHANNEL_MODELS_MUTATION,
+    input
+  );
+  return data.bulkSyncChannelModels;
 }
 
 async function updateChannelSettingsRequest(id: string, patch: Partial<ChannelSettings>): Promise<Channel> {
@@ -2421,6 +2494,11 @@ const syncChannelModelsPayloadSchema = z.object({
   codexCatalogSkippedReason: codexCatalogSkippedReasonSchema.nullable(),
 });
 
+export async function syncChannelModelsRequest(input: { channelID: string; pattern?: string }) {
+  const data = await graphqlRequest<{ syncChannelModels: unknown }>(SYNC_CHANNEL_MODELS_MUTATION, input);
+  return syncChannelModelsPayloadSchema.parse(data.syncChannelModels);
+}
+
 export function useSyncChannelModels() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
@@ -2429,8 +2507,7 @@ export function useSyncChannelModels() {
   return useMutation({
     mutationFn: async ({ channelID, pattern }: { channelID: string; channelType: string; pattern?: string }) => {
       try {
-        const data = await graphqlRequest<{ syncChannelModels: unknown }>(SYNC_CHANNEL_MODELS_MUTATION, { channelID, pattern });
-        return syncChannelModelsPayloadSchema.parse(data.syncChannelModels);
+        return await syncChannelModelsRequest({ channelID, pattern });
       } catch (error) {
         handleError(error, { context: 'Sync Channel Models' });
         throw error;
@@ -2502,6 +2579,35 @@ export function useFetchModels() {
         } else {
           toast.success(t('channels.messages.fetchModelsSuccess', { count }));
         }
+      }
+    },
+  });
+}
+
+export interface FetchAllUpstreamModelsResult {
+  scanned: number;
+  succeeded: number;
+  models: string[];
+  failures: Array<{
+    channelID: string;
+    channelName: string;
+    error: string;
+  }>;
+}
+
+export function useFetchAllUpstreamModels() {
+  const { handleError } = useErrorHandler();
+
+  return useMutation({
+    mutationFn: async () => {
+      try {
+        const data = await graphqlRequest<{ fetchAllUpstreamModels: FetchAllUpstreamModelsResult }>(
+          FETCH_ALL_UPSTREAM_MODELS_QUERY
+        );
+        return data.fetchAllUpstreamModels;
+      } catch (error) {
+        handleError(error, { context: 'Fetch All Upstream Models' });
+        throw error;
       }
     },
   });

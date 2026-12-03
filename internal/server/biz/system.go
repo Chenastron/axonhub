@@ -503,7 +503,10 @@ type UpdateSystemChannelSettings struct {
 }
 
 type ChannelModelAutoSyncSetting struct {
-	Frequency AutoSyncFrequency `json:"frequency"`
+	Frequency           AutoSyncFrequency `json:"frequency"`
+	ModelPattern        *string           `json:"model_pattern,omitempty"`
+	ModelSelectionDraft *string           `json:"model_selection_draft,omitempty"`
+	CachedModels        []string          `json:"cached_models,omitempty"`
 }
 
 type AutoSyncFrequency string
@@ -1560,7 +1563,21 @@ func applySystemChannelSettingsPatch(setting *SystemChannelSettings, input Updat
 		setting.Probe = *input.Probe
 	}
 	if input.AutoSync != nil {
-		setting.AutoSync = *input.AutoSync
+		// Merge field-by-field: callers such as the channel system settings
+		// dialog only send the frequency, so nil fields (pattern, selection
+		// draft, cached catalog) must keep their stored values.
+		if input.AutoSync.Frequency != "" {
+			setting.AutoSync.Frequency = input.AutoSync.Frequency
+		}
+		if input.AutoSync.ModelPattern != nil {
+			setting.AutoSync.ModelPattern = input.AutoSync.ModelPattern
+		}
+		if input.AutoSync.ModelSelectionDraft != nil {
+			setting.AutoSync.ModelSelectionDraft = input.AutoSync.ModelSelectionDraft
+		}
+		if input.AutoSync.CachedModels != nil {
+			setting.AutoSync.CachedModels = input.AutoSync.CachedModels
+		}
 	}
 	if input.TestSystemPrompt != nil {
 		setting.TestSystemPrompt = *input.TestSystemPrompt

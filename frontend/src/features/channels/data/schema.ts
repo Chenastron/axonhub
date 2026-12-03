@@ -918,7 +918,7 @@ export const updateChannelInputSchema = z
     baseURL: channelBaseURLSchema.optional(),
     name: z.string().min(1, 'Name is required').optional(),
     policies: channelPoliciesSchema.optional(),
-    supportedModels: z.array(z.string()).min(1, 'At least one supported model is required').optional(),
+    supportedModels: z.array(z.string()).min(0, 'At least one supported model is required').optional(),
     autoSyncSupportedModels: z.boolean().optional(),
     autoSyncModelPattern: z.string().optional(),
     manualModels: z.array(z.string()).optional().nullable(),
@@ -1108,6 +1108,9 @@ export const channelSummarySchema = z.object({
   baseURL: z.string(),
   orderingWeight: z.number(),
   tags: z.array(z.string()).optional().default([]).nullable(),
+  autoSyncSupportedModels: z.boolean().optional().default(false),
+  autoSyncModelPattern: z.string().optional().default(''),
+  supportedModels: z.array(z.string()).optional().default([]),
   endpoints: z.array(channelEndpointSchema).optional().default([]).nullable(),
   allModelEntries: z.array(channelModelEntrySchema).optional().default([]),
 });

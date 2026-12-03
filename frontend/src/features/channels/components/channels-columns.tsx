@@ -148,6 +148,50 @@ const StatusSwitchCell = memo(({ row }: { row: Row<Channel> }) => {
 
 StatusSwitchCell.displayName = 'StatusSwitchCell';
 
+const AutoSyncSupportedModelsCell = memo(({ row }: { row: Row<Channel> }) => {
+  const channel = row.original;
+  const updateChannel = useUpdateChannel();
+  const { channelPermissions } = usePermissions();
+  const isAutoSync = channel.autoSyncSupportedModels ?? false;
+  const isArchived = channel.status === 'archived';
+
+  const handleToggle = useCallback(
+    async (checked: boolean) => {
+      if (!channelPermissions.canWrite || isArchived) return;
+      await updateChannel.mutateAsync({
+        id: channel.id,
+        input: {
+          autoSyncSupportedModels: checked,
+        },
+      });
+    },
+    [channel.id, channelPermissions.canWrite, isArchived, updateChannel]
+  );
+
+  if (!channelPermissions.canWrite) {
+    return (
+      <div className='flex justify-center'>
+        <Badge variant={isAutoSync ? 'secondary' : 'outline'}>
+          {isAutoSync ? 'ON' : 'OFF'}
+        </Badge>
+      </div>
+    );
+  }
+
+  return (
+    <div className='flex justify-center items-center gap-1.5'>
+      <Switch
+        checked={isAutoSync}
+        onCheckedChange={handleToggle}
+        disabled={isArchived || updateChannel.isPending}
+        data-testid={`channel-auto-sync-switch-${channel.id}`}
+      />
+    </div>
+  );
+});
+
+AutoSyncSupportedModelsCell.displayName = 'AutoSyncSupportedModelsCell';
+
 // Action Cell Component to handle hooks properly
 const ActionCell = memo(({ row }: { row: Row<Channel> }) => {
   const { t } = useTranslation();
@@ -1050,6 +1094,22 @@ export const createColumns = (
         className: 'w-[18%] min-w-48 max-w-none text-center',
       },
       enableSorting: false,
+    },
+    {
+      accessorKey: 'autoSyncSupportedModels',
+      header: ({ column }) => (
+        <DataTableColumnHeader
+          column={column}
+          title={t('channels.columns.autoSyncSupportedModels')}
+          className='justify-center'
+        />
+      ),
+      cell: AutoSyncSupportedModelsCell,
+      meta: {
+        className: 'w-24 min-w-24 text-center',
+      },
+      enableSorting: true,
+      enableHiding: true,
     },
     {
       id: 'endpointProtocols',

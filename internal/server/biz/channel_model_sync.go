@@ -3,6 +3,9 @@ package biz
 import (
 	"context"
 	"fmt"
+	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/samber/lo"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/internal/ent/channel"
 	"github.com/looplj/axonhub/internal/log"
 	"github.com/looplj/axonhub/internal/objects"
+	"github.com/looplj/axonhub/internal/pkg/xerrors"
 	"github.com/looplj/axonhub/internal/pkg/xregexp"
 )
 
@@ -36,32 +40,28 @@ func (svc *ChannelService) syncChannelModels(ctx context.Context) {
 
 	log.Info(ctx, "starting model sync for channels", log.Int("count", len(channels)))
 
+	outcomes := svc.syncChannelsConcurrently(ctx, channels, nil, syncModelsPeriodically)
+
 	successCount := 0
 	failureCount := 0
 	changedCount := 0
 	skippedCount := 0
 
-	for _, ch := range channels {
-		result, err := svc.syncChannelModelsForChannel(ctx, ch, nil, syncModelsPeriodically)
-		if err != nil {
-			log.Warn(ctx, "failed to sync models for channel",
-				log.Int("channel_id", ch.ID),
-				log.String("channel_name", ch.Name),
-				log.Cause(err))
-
-			failureCount++
-		} else if result.Fallback {
-			skippedCount++
-		} else {
-			successCount++
-			if result.changed {
-				changedCount++
-			}
+	for _, outcome := range outcomes {
+		if outcome == nil {
+			continue
 		}
-	}
-
-	if changedCount > 0 {
-		svc.asyncReloadChannels()
+		switch {
+		case !outcome.Success:
+			failureCount++
+		case outcome.Fallback:
+			skippedCount++
+		default:
+			successCount++
+		}
+		if outcome.changed {
+			changedCount++
+		}
 	}
 
 	log.Info(ctx, "completed model sync for channels",
@@ -80,6 +80,69 @@ type SyncChannelModelsResult struct {
 	changed                   bool
 }
 
+// syncChannelsConcurrently fans out model syncs over many channels with the
+// same concurrency limit as the model discovery batch. Each channel runs its
+// upstream fetch outside any transaction and its model-list write in its own
+// short transaction; the shared enabled-channels cache is refreshed once for
+// the whole batch.
+func (svc *ChannelService) syncChannelsConcurrently(ctx context.Context, channels []*ent.Channel, patternOverride *string, mode modelFetchMode) []*ChannelModelSyncOutcome {
+	outcomes := make([]*ChannelModelSyncOutcome, len(channels))
+
+	var group errgroup.Group
+	group.SetLimit(maxConcurrentChannelModelDiscovery)
+
+	for i, ch := range channels {
+		i, ch := i, ch
+		group.Go(func() error {
+			// Same per-channel timeout as the model discovery batch.
+			channelCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+
+			syncResult, syncErr := svc.syncChannelModelsForChannel(channelCtx, ch, patternOverride, mode)
+
+			changed := syncResult != nil && syncResult.changed
+			fallback := syncResult != nil && syncResult.Fallback
+
+			outcome := &ChannelModelSyncOutcome{
+				ChannelID:   ch.ID,
+				ChannelName: ch.Name,
+				Success:     syncErr == nil,
+				Fallback:    fallback,
+				changed:     changed && syncErr == nil,
+			}
+			if syncErr != nil {
+				outcome.Error = syncErr.Error()
+				log.Warn(ctx, "failed to sync models for channel",
+					log.Int("channel_id", ch.ID),
+					log.String("channel_name", ch.Name),
+					log.Cause(syncErr))
+			}
+
+			// Each goroutine writes its own index; no data race.
+			outcomes[i] = outcome
+			return nil
+		})
+	}
+
+	_ = group.Wait()
+
+	var changedAny bool
+	for _, outcome := range outcomes {
+		if outcome != nil && outcome.changed {
+			changedAny = true
+			break
+		}
+	}
+
+	// One refresh for the whole batch instead of one per changed channel.
+	// Without an outer transaction this publishes immediately after the last
+	// per-channel transaction has committed.
+	if changedAny {
+		svc.reloadChannelsAfterCommit(ctx)
+	}
+
+	return outcomes
+}
 // syncChannelModelsForChannel syncs supported models for a single channel.
 func (svc *ChannelService) syncChannelModelsForChannel(ctx context.Context, ch *ent.Channel, patternOverride *string, mode modelFetchMode) (*SyncChannelModelsResult, error) {
 	fetchType := ch.Type
@@ -123,6 +186,7 @@ func (svc *ChannelService) syncChannelModelsForChannel(ctx context.Context, ch *
 	fetchedModelIDs := lo.Map(result.Models, func(m ModelIdentify, _ int) string {
 		return m.ID
 	})
+	rawFetchedCount := len(fetchedModelIDs)
 
 	pattern := ch.AutoSyncModelPattern
 	if patternOverride != nil {
@@ -174,17 +238,21 @@ func (svc *ChannelService) syncChannelModelsForChannel(ctx context.Context, ch *
 		}
 		manualCount = len(manualModels)
 
-		// Merge fetched models with manual models, removing duplicates
-		mergedModels := lo.Uniq(append(manualModels, fetchedModelIDs...))
-		totalCount = len(mergedModels)
-
-		if len(mergedModels) == 0 {
-			log.Warn(ctx, "no models to sync for channel (both fetched and manual are empty)",
-				log.Int("channel_id", ch.ID),
-				log.String("channel_name", ch.Name))
-
-			return nil
+		// Merge fetched models with manual models, removing duplicates.
+		// An empty upstream response must not wipe the existing model list: some
+		// providers (e.g. Volcengine) legitimately return no models without an
+		// error. Only a non-empty upstream response filtered down to zero by the
+		// pattern is allowed to clear models.
+		var mergedModels []string
+		if rawFetchedCount == 0 {
+			mergedModels = lo.Uniq(append(manualModels, current.SupportedModels...))
+		} else {
+			mergedModels = lo.Uniq(append(manualModels, fetchedModelIDs...))
 		}
+		if mergedModels == nil {
+			mergedModels = []string{}
+		}
+		totalCount = len(mergedModels)
 
 		addedModels := lo.Without(mergedModels, current.SupportedModels...)
 		removedModels := lo.Without(current.SupportedModels, mergedModels...)
@@ -293,4 +361,57 @@ func (svc *ChannelService) SyncChannelModels(ctx context.Context, channelID int,
 	}
 
 	return result, nil
+}
+
+// ChannelModelSyncOutcome is the per-channel result of a bulk model sync.
+type ChannelModelSyncOutcome struct {
+	ChannelID   int    `json:"channelID"`
+	ChannelName string `json:"channelName"`
+	Success     bool   `json:"success"`
+	Error       string `json:"error"`
+
+	// Fallback is internal: it marks a sync that skipped because the provider
+	// only returned fallback models.
+	Fallback bool `json:"-"`
+
+	// changed is internal: it drives the single post-batch cache refresh and is
+	// not exposed through GraphQL.
+	changed bool
+}
+
+// BulkSyncChannelModels syncs the model list of many channels concurrently in
+// one request. See syncChannelsConcurrently for the execution model.
+func (svc *ChannelService) BulkSyncChannelModels(ctx context.Context, ids []int, patternOverride *string) ([]*ChannelModelSyncOutcome, error) {
+	if len(ids) == 0 {
+		return nil, xerrors.ValidationError("channel IDs are required")
+	}
+
+	if patternOverride != nil && *patternOverride != "" {
+		if err := xregexp.ValidateRegex(*patternOverride); err != nil {
+			return nil, xerrors.ValidationError(fmt.Sprintf("invalid auto sync model pattern: %s", err.Error()))
+		}
+	}
+
+	channels, err := svc.entFromContext(ctx).Channel.Query().
+		Where(channel.IDIn(ids...)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load channels for bulk model sync: %w", err)
+	}
+
+	outcomes := svc.syncChannelsConcurrently(ctx, channels, patternOverride, syncModelsNow)
+
+	successCount := 0
+	for _, outcome := range outcomes {
+		if outcome != nil && outcome.Success {
+			successCount++
+		}
+	}
+	log.Info(ctx, "completed bulk model sync",
+		log.Int("requested", len(ids)),
+		log.Int("synced", len(channels)),
+		log.Int("success", successCount),
+		log.Int("failure", len(channels)-successCount))
+
+	return outcomes, nil
 }

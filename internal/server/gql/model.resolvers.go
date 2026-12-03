@@ -41,6 +41,16 @@ func (r *modelResolver) MissingReferencePrices(ctx context.Context, obj *ent.Mod
 	return biz.MissingReferencePrices(obj.ModelCard), nil
 }
 
+// ChannelID is the resolver for the channelID field.
+func (r *channelModelDiscoveryFailureResolver) ChannelID(ctx context.Context, obj *biz.ChannelModelDiscoveryFailure) (*objects.GUID, error) {
+	return &objects.GUID{Type: ent.TypeChannel, ID: obj.ChannelID}, nil
+}
+
+// ChannelID is the resolver for the channelID field.
+func (r *channelModelSyncOutcomeResolver) ChannelID(ctx context.Context, obj *biz.ChannelModelSyncOutcome) (*objects.GUID, error) {
+	return &objects.GUID{Type: ent.TypeChannel, ID: obj.ChannelID}, nil
+}
+
 // AssociatedChannelCount is the resolver for the associatedChannelCount field.
 func (r *modelResolver) AssociatedChannelCount(ctx context.Context, obj *ent.Model) (int, error) {
 	return r.modelService.CountModelAssociatedChannels(ctx, obj)
@@ -176,6 +186,15 @@ func (r *queryResolver) FetchModels(ctx context.Context, input biz.FetchModelsIn
 	}, nil
 }
 
+// FetchAllUpstreamModels is the resolver for the fetchAllUpstreamModels field.
+func (r *queryResolver) FetchAllUpstreamModels(ctx context.Context) (*biz.FetchAllUpstreamModelsResult, error) {
+	if err := authz.RequireScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return nil, err
+	}
+
+	return r.modelFetcher.FetchAllUpstreamModels(ctx)
+}
+
 // QueryModels is the resolver for the queryModels field.
 // When QueryAllChannelModels is true, returns all models from channels.
 // When false, returns only configured models (models with explicit Model entity configuration).
@@ -252,3 +271,16 @@ func (r *queryResolver) CatalogImportPreview(ctx context.Context, scope biz.Cata
 	}
 	return r.modelService.CatalogImportPreview(authz.WithScopeDecision(ctx, scopes.ScopeWriteChannels), scope)
 }
+
+// ChannelModelDiscoveryFailure returns ChannelModelDiscoveryFailureResolver implementation.
+func (r *Resolver) ChannelModelDiscoveryFailure() ChannelModelDiscoveryFailureResolver {
+	return &channelModelDiscoveryFailureResolver{r}
+}
+
+// ChannelModelSyncOutcome returns ChannelModelSyncOutcomeResolver implementation.
+func (r *Resolver) ChannelModelSyncOutcome() ChannelModelSyncOutcomeResolver {
+	return &channelModelSyncOutcomeResolver{r}
+}
+
+type channelModelDiscoveryFailureResolver struct{ *Resolver }
+type channelModelSyncOutcomeResolver struct{ *Resolver }

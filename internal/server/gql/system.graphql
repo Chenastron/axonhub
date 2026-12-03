@@ -288,6 +288,9 @@ type ChannelProbeSetting {
 
 type ChannelModelAutoSyncSetting {
   frequency: AutoSyncFrequency!
+  modelPattern: String
+  modelSelectionDraft: String
+  cachedModels: [String!]
 }
 
 type SystemChannelSettings {
@@ -304,6 +307,9 @@ input UpdateChannelProbeSettingInput {
 
 input UpdateChannelModelAutoSyncSettingInput {
   frequency: AutoSyncFrequency!
+  modelPattern: String
+  modelSelectionDraft: String
+  cachedModels: [String!]
 }
 
 input UpdateSystemChannelSettingsInput {

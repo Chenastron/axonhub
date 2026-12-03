@@ -111,6 +111,42 @@ func TestMutationResolver_UpdateSystemChannelSettings_MergesAutoSyncWithoutOverw
 	require.Equal(t, biz.AutoSyncFrequencySixHours, setting.AutoSync.Frequency)
 }
 
+func TestMutationResolver_UpdateSystemChannelSettings_FrequencyOnlyPreservesAutoSyncDetails(t *testing.T) {
+	resolver, ctx, client := setupTestSystemMutationResolver(t)
+	defer client.Close()
+
+	modelPattern := "(?i)^claude.*"
+	selectionDraft := `{"categorySelections":{"claude":["claude-opus-4-6"]}}`
+	cachedModels := []string{"claude-opus-4-6", "gpt-5.6"}
+
+	err := resolver.systemService.SetChannelSetting(ctx, biz.SystemChannelSettings{
+		AutoSync: biz.ChannelModelAutoSyncSetting{
+			Frequency:           biz.AutoSyncFrequencyOneHour,
+			ModelPattern:        &modelPattern,
+			ModelSelectionDraft: &selectionDraft,
+			CachedModels:        cachedModels,
+		},
+	})
+	require.NoError(t, err)
+
+	ok, err := resolver.UpdateSystemChannelSettings(ctx, biz.UpdateSystemChannelSettings{
+		AutoSync: &biz.ChannelModelAutoSyncSetting{
+			Frequency: biz.AutoSyncFrequencySixHours,
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	setting, err := resolver.systemService.ChannelSetting(ctx)
+	require.NoError(t, err)
+	require.Equal(t, biz.AutoSyncFrequencySixHours, setting.AutoSync.Frequency)
+	require.NotNil(t, setting.AutoSync.ModelPattern)
+	require.Equal(t, modelPattern, *setting.AutoSync.ModelPattern)
+	require.NotNil(t, setting.AutoSync.ModelSelectionDraft)
+	require.Equal(t, selectionDraft, *setting.AutoSync.ModelSelectionDraft)
+	require.Equal(t, cachedModels, setting.AutoSync.CachedModels)
+}
+
 func TestMutationResolver_UpdateProviderQuotaCollectionSettings_MergesProviders(t *testing.T) {
 	resolver, ctx, client := setupTestSystemMutationResolver(t)
 	defer client.Close()

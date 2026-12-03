@@ -336,6 +336,34 @@ func (r *mutationResolver) BulkManageChannelTags(ctx context.Context, ids []*obj
 	return true, nil
 }
 
+// BulkUpdateAutoSyncPattern is the resolver for the bulkUpdateAutoSyncPattern field.
+func (r *mutationResolver) BulkUpdateAutoSyncPattern(ctx context.Context, ids []*objects.GUID, pattern string) ([]*objects.GUID, error) {
+	if err := authz.RequireScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return nil, err
+	}
+
+	updatedIDs, err := r.channelService.BulkUpdateAutoSyncPattern(ctx, objects.IntGuids(ids), pattern)
+	if err != nil {
+		return nil, err
+	}
+
+	guids := make([]*objects.GUID, 0, len(updatedIDs))
+	for _, id := range updatedIDs {
+		guids = append(guids, &objects.GUID{Type: "Channel", ID: id})
+	}
+
+	return guids, nil
+}
+
+// BulkSyncChannelModels is the resolver for the bulkSyncChannelModels field.
+func (r *mutationResolver) BulkSyncChannelModels(ctx context.Context, ids []*objects.GUID, pattern *string) ([]*biz.ChannelModelSyncOutcome, error) {
+	if err := authz.RequireScope(ctx, scopes.ScopeWriteChannels); err != nil {
+		return nil, err
+	}
+
+	return r.channelService.BulkSyncChannelModels(ctx, objects.IntGuids(ids), pattern)
+}
+
 // TestChannel is the resolver for the testChannel field.
 func (r *mutationResolver) TestChannel(ctx context.Context, input TestChannelInput) (*TestChannelPayload, error) {
 	// Set test source context for test channel requests

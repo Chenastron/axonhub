@@ -201,6 +201,11 @@ func skipGraphqlTransaction(oc *graphql.OperationContext) bool {
 		switch f.Name {
 		case "bulkImportChannels", "applyCatalogImport", "checkProviderQuotas", "resetChannelQuotaNow":
 			return true
+		case "bulkSyncChannelModels":
+			// BulkSyncChannelModels fans out concurrent upstream fetches with
+			// per-channel transactions inside the service; a single outer
+			// transaction would be shared across goroutines and held for the whole batch.
+			return true
 		case "runPluginTask", "enablePlugin", "installPlugin", "installPluginFromMarket", "pluginTableOperation":
 			// Plugin tasks and storage operations manage their own transactions.
 			return true

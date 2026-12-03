@@ -906,6 +906,9 @@ const CHANNEL_SETTINGS_QUERY = `
       }
       autoSync {
         frequency
+        modelPattern
+        modelSelectionDraft
+        cachedModels
       }
       testSystemPrompt
       testUserPrompt
@@ -1040,6 +1043,9 @@ export interface ChannelProbeSetting {
 
 export interface ChannelModelAutoSyncSetting {
   frequency: AutoSyncFrequency;
+  modelPattern?: string | null;
+  modelSelectionDraft?: string | null;
+  cachedModels?: string[] | null;
 }
 
 export interface ChannelSetting {
@@ -1056,6 +1062,9 @@ export interface UpdateChannelProbeSettingInput {
 
 export interface UpdateChannelModelAutoSyncSettingInput {
   frequency?: AutoSyncFrequency;
+  modelPattern?: string | null;
+  modelSelectionDraft?: string | null;
+  cachedModels?: string[] | null;
 }
 
 export interface UpdateSystemChannelSettingsInput {
