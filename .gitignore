@@ -176,6 +176,13 @@ deploy_dev.sh
 # mygo update signing key. The public key lives in cmd/axonhub-desktop/mygo.config.ts.
 mygo-update.key
 
+start.sh
+stop.sh
+restart.sh
+
+# Patches and temporary patch folders
+/patches/
+*.patch
 docs/superpowers/
 docs/superpowers/**
 superpowers/

@@ -44,10 +44,35 @@ This file provides guidance to AI coding assistants when working with code in th
 
 注意事项只写稳定的技术约束和兼容原因。不要写“某版本尚未发布”“当前还没上线”这类会随发布失效的状态，也不要留下临时排查记录。关联文件只列直接协作者，不要把传递依赖、测试夹具或整棵目录抄进文件头。同一约束已经写在文件头时，函数旁只保留读代码时仍然需要的那一句，不要把文件头再复述一遍。
 
+## Code Verification Workflow
+
+After modifying code, verify and apply the change with the following commands from the repository root:
+
+1. Run `make build`.
+2. If the build succeeds, run `bash restart.sh`.
+3. If either command fails, report the failure and relevant output to the user.
+
 ## Configuration
 
 - Backend API: port 8090, Frontend dev server: port 5173 (proxies to backend).
 - Configuration: `conf/conf.go` (YAML + env var), SQLite by default.
+- Updating to a new version tag: follow [.agents/rules/workflows/version-update.md](.agents/rules/workflows/version-update.md).
+- Refreshing the models page catalog: follow [.agents/rules/workflows/model-data-sync.md](.agents/rules/workflows/model-data-sync.md).
+- Inspecting request/execution/usage data: follow [.agents/rules/db-debugging.md](.agents/rules/db-debugging.md).
+
+## Troubleshooting & Channel Pitfalls
+
+### 422 `input rejected by content safety screening`
+- **典型表现**：请求失败返回 HTTP 422，错误信息为 `input rejected by content safety screening`。
+- **根本原因**：并非真正的输入文本违规。上游服务（如 NVIDIA NIM、PM-Plan 等严格推理网关）在接收请求时，其前置校验层对不识别的非标字段会抛出伪“安全审查拦截”。
+- **常见触发字段**：
+  1. **顶层 `prompt_cache_key`**：AxonHub 在关闭请求体透传（Pass-Through Body）时，若检测到会话上下文会自动在请求顶层填充此缓存键。
+  2. **消息层 `messages[*].reasoning`**：Pi agent 等客户端在多轮对话中会回放上一轮上游返回的思维链字段；若先前渠道返回了非标的 `reasoning`，且 AxonHub 开启透传，则会原样透传至下一渠道。
+- **解决方案**：
+  在目标渠道的**高级设置 -> 请求体覆盖（Body Overrides）**中配置删除操作：
+  - 添加操作：`delete`，路径：`prompt_cache_key`
+  - 添加操作：`delete`，路径：`messages[*].reasoning`
+  *(注：若需保留思维链内容，可关闭该渠道的请求体透传 `Pass-Through Body: Disabled`，AxonHub 内部转换器会自动将 `reasoning` 转为标准 `reasoning_content`，此时只需配置删除 `prompt_cache_key` 即可。)*
 
 ## Project Overview
 
@@ -121,5 +146,23 @@ All detailed rules are in `.agents/rules/`:
 | [frontend-i18n.md](.agents/rules/frontend-i18n.md) | `frontend/src/**/*.ts`, `frontend/src/**/*.tsx`, `frontend/src/locales/*.json` | i18n 与货币格式规则 |
 | [frontend-ui.md](.agents/rules/frontend-ui.md) | `frontend/**/*.tsx` | 前端 UI 组件使用规则 |
 | [e2e.md](.agents/rules/e2e.md) | `frontend/tests/**/*.ts` | E2E testing rules |
+| [db-debugging.md](.agents/rules/db-debugging.md) | Manual | psql 连接方式、请求/执行/用量数据排查与外部存储布局 |
 | [docs.md](.agents/rules/docs.md) | `docs/**/*.md` | Documentation rules |
 | [workflows/add-channel.md](.agents/rules/workflows/add-channel.md) | Manual | Workflow for adding a new channel |
+| [workflows/version-update.md](.agents/rules/workflows/version-update.md) | Manual | Workflow to update the running system to a new version tag |
+| [workflows/model-data-sync.md](.agents/rules/workflows/model-data-sync.md) | `scripts/sync/**`, `frontend/src/features/models/**` | Workflow to refresh the models page catalog |
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical 5-role triage label vocabulary. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at repo root). See `docs/agents/domain.md`.
+
