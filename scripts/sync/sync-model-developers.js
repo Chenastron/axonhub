@@ -256,18 +256,26 @@ function fetchJSON(url) {
 
 function extractDeveloperIds(constantsPath) {
 	const content = fs.readFileSync(constantsPath, "utf8");
-	const match = content.match(/export const DEVELOPER_IDS = \[([\s\S]*?)\]/);
+	const developerMatch = content.match(/export const DEVELOPER_IDS = \[([\s\S]*?)\]/);
+	const sourceMatch = content.match(/export const CATALOG_SOURCE_DEVELOPER_IDS = \[([\s\S]*?)\]/);
 
-	if (!match) {
+	if (!developerMatch) {
 		throw new Error("Could not find DEVELOPER_IDS in constants.ts");
 	}
 
-	const idsString = match[1];
-	const ids = idsString
-		.split(",")
-		.map((line) => line.trim())
-		.filter((line) => line.startsWith("'") || line.startsWith('"'))
-		.map((line) => line.replace(/^['"]|['"]$/g, ""));
+	const parseIds = (match) =>
+		match[1]
+			.split(",")
+			.map((line) => line.trim())
+			.filter((line) => line.startsWith("'") || line.startsWith('"'))
+			.map((line) => line.replace(/^['"]|['"]$/g, ""));
+
+	const ids = parseIds(developerMatch);
+	if (sourceMatch) {
+		for (const id of parseIds(sourceMatch)) {
+			if (!ids.includes(id)) ids.push(id);
+		}
+	}
 
 	return ids;
 }
@@ -282,6 +290,107 @@ function filterProviders(data, allowedIds) {
 	for (const [key, value] of Object.entries(data.providers)) {
 		if (allowedIds.includes(value.id)) {
 			filtered[key] = value;
+		}
+	}
+
+	// Merge Google Vertex models into the visible Google developer. Vertex is a
+	// source provider rather than a separate developer in the models UI.
+	if (allowedIds.includes("google") && allowedIds.includes("google-vertex")) {
+		const google = filtered.google || data.providers.google;
+		const vertex = data.providers["google-vertex"];
+		if (google && vertex) {
+			const modelsByID = new Map();
+			for (const model of google.models || []) {
+				modelsByID.set(model.id, deepClone(model));
+			}
+			for (const model of vertex.models || []) {
+				const existing = modelsByID.get(model.id);
+				if (existing) {
+					mergeDefined(existing, deepClone(model));
+				} else {
+					modelsByID.set(model.id, deepClone(model));
+				}
+			}
+			filtered.google = {
+				...google,
+				id: "google",
+				name: "Google",
+				display_name: "Google",
+				models: Array.from(modelsByID.values()),
+			};
+			delete filtered["google-vertex"];
+			console.log(
+				`Merged ${modelsByID.size} models from Google and Google Vertex into Google developer`,
+			);
+		}
+	}
+
+	// Merge AIHubMix models whose IDs use the OpenAI gpt- prefix into the
+	// visible OpenAI developer. Existing official OpenAI models take precedence.
+	if (allowedIds.includes("openai") && allowedIds.includes("aihubmix")) {
+		const openai = filtered.openai || data.providers.openai;
+		const aihubmix = data.providers.aihubmix;
+		if (openai && aihubmix) {
+			const modelsByID = new Map();
+			const modelIDsLower = new Set();
+			for (const model of openai.models || []) {
+				modelsByID.set(model.id, deepClone(model));
+				modelIDsLower.add(model.id.toLowerCase());
+			}
+			let merged = 0;
+			for (const model of aihubmix.models || []) {
+				const id = model.id || "";
+				const lowerID = id.toLowerCase();
+				if (!lowerID.startsWith("gpt-") || modelsByID.has(id) || modelIDsLower.has(lowerID)) continue;
+				modelsByID.set(id, deepClone(model));
+				modelIDsLower.add(lowerID);
+				merged++;
+			}
+			if (merged > 0) {
+				filtered.openai = {
+					...openai,
+					id: "openai",
+					name: "OpenAI",
+					display_name: "OpenAI",
+					models: Array.from(modelsByID.values()),
+				};
+				delete filtered.aihubmix;
+				console.log(
+					`Merged ${merged} gpt- models from AIHubMix into OpenAI developer`,
+				);
+			}
+		}
+	}
+
+	// Build a visible TypeSafe developer from Jev models discovered in upstream
+	// provider catalogs. AIHubMix exposes them without an explicit TypeSafe
+	// provider entry.
+	if (allowedIds.includes("typesafe")) {
+		const modelsByID = new Map();
+		for (const provider of Object.values(data.providers || {})) {
+			for (const model of provider.models || []) {
+				const id = model.id || "";
+				const lowerID = id.toLowerCase();
+				if (lowerID !== "jev-latest" && !lowerID.startsWith("jev-")) continue;
+				const existing = modelsByID.get(id);
+				if (existing) {
+					mergeDefined(existing, deepClone(model));
+				} else {
+					modelsByID.set(id, deepClone(model));
+				}
+			}
+		}
+
+		if (modelsByID.size > 0) {
+			filtered.typesafe = {
+				id: "typesafe",
+				name: "TypeSafe",
+				display_name: "TypeSafe",
+				models: Array.from(modelsByID.values()),
+			};
+			console.log(
+				`Mapped ${modelsByID.size} Jev models to typesafe developer`,
+			);
 		}
 	}
 

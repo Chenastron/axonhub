@@ -23,7 +23,7 @@ import { DEVELOPER_IDS, DEVELOPER_ICONS } from '../data/constants';
 import { useCreateModel, useUpdateModel } from '../data/models';
 import { useDevelopersData } from '../data/providers';
 import { isSuggestedModel, withMiniMaxFlash } from '../data/model-suggestions';
-import { type Provider, type ProviderModel, resolveVision } from '../data/providers.schema';
+import { type Provider, type ProviderModel, resolveProviderModelType, resolveVision } from '../data/providers.schema';
 import { REASONING_EFFORTS, deriveReasoningEfforts } from '../data/reasoning-efforts';
 import {
   CreateModelInput,
@@ -222,7 +222,7 @@ export function ModelsActionDialog() {
       if (selectedModel && !isEdit) {
         form.setValue('name', selectedModel.display_name || selectedModel.name || '');
         form.setValue('group', selectedModel.family || selectedProvider);
-        const normalizedType = selectedModel.type?.replace(/-/g, '_');
+        const normalizedType = resolveProviderModelType(selectedModel.type);
         if (normalizedType && modelTypeSchema.safeParse(normalizedType).success) {
           form.setValue('type', normalizedType as ModelType);
         }

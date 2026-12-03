@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { providersDataSchema } from './providers.schema.ts';
+import { providersDataSchema, resolveProviderModelType } from './providers.schema.ts';
 
 const providersJsonPath = join(import.meta.dirname, 'providers.json');
 
@@ -10,6 +10,15 @@ function formatIssue(issue) {
   const path = issue.path.length > 0 ? issue.path.join('.') : '<root>';
   return `  ${path}: ${issue.message}`;
 }
+
+test('provider model types are normalized to AxonHub model types', () => {
+  assert.equal(resolveProviderModelType('image'), 'image_generation');
+  assert.equal(resolveProviderModelType('image-generation'), 'image_generation');
+  assert.equal(resolveProviderModelType('video'), 'video_generation');
+  assert.equal(resolveProviderModelType('chat'), 'chat');
+  assert.equal(resolveProviderModelType('embedding'), 'embedding');
+  assert.equal(resolveProviderModelType('speech'), undefined);
+});
 
 test('bundled providers.json matches providersDataSchema', () => {
   const raw = JSON.parse(readFileSync(providersJsonPath, 'utf8'));

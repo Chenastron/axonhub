@@ -33,7 +33,12 @@ var DefaultDeveloperIDs = []string{
 	"poolside",
 	"inclusionai",
 	"thinkingmachines",
+	"typesafe",
 }
+
+// DefaultCatalogSourceDeveloperIDs includes upstream providers whose models are
+// merged into a visible developer instead of being exposed separately.
+var DefaultCatalogSourceDeveloperIDs = append(append([]string{}, DefaultDeveloperIDs...), "google-vertex", "aihubmix")
 
 type catalogFile struct {
 	Providers map[string]catalogProvider `json:"providers"`
@@ -119,6 +124,18 @@ func filterCatalogProviders(data catalogFile, allowedIDs []string) catalogFile {
 		}
 	}
 
+	if _, ok := allowed["google"]; ok {
+		mergeGoogleVertexModels(data, &filtered)
+	}
+
+	if _, ok := allowed["openai"]; ok {
+		mergeAIHubMixOpenAIModels(data, &filtered)
+	}
+
+	if _, ok := allowed["typesafe"]; ok {
+		mergeTypeSafeModels(data, &filtered)
+	}
+
 	if _, ok := allowed["meta"]; ok {
 		mapLlamaToMeta(data, &filtered)
 	}
@@ -154,6 +171,115 @@ func filterCatalogProviders(data catalogFile, allowedIDs []string) catalogFile {
 	}
 
 	return filtered
+}
+
+func mergeGoogleVertexModels(data catalogFile, filtered *catalogFile) {
+	google, hasGoogle := data.Providers["google"]
+	vertex, hasVertex := data.Providers["google-vertex"]
+	if !hasGoogle || !hasVertex {
+		return
+	}
+
+	modelsByID := make(map[string]map[string]any, len(google.Models)+len(vertex.Models))
+	for _, model := range google.Models {
+		id := modelString(model, "id")
+		if id == "" {
+			continue
+		}
+		modelsByID[id] = cloneModel(model)
+	}
+
+	for _, model := range vertex.Models {
+		id := modelString(model, "id")
+		if id == "" {
+			continue
+		}
+		if existing, ok := modelsByID[id]; ok {
+			mergeDefined(existing, cloneModel(model))
+			continue
+		}
+		modelsByID[id] = cloneModel(model)
+	}
+
+	provider := cloneProvider(google)
+	provider.Models = modelsFromIDMap(modelsByID)
+	filtered.Providers["google"] = provider
+	delete(filtered.Providers, "google-vertex")
+}
+
+func mergeAIHubMixOpenAIModels(data catalogFile, filtered *catalogFile) {
+	openai, hasOpenAI := data.Providers["openai"]
+	aihubmix, hasAIHubMix := data.Providers["aihubmix"]
+	if !hasOpenAI || !hasAIHubMix {
+		return
+	}
+
+	modelsByID := make(map[string]map[string]any, len(openai.Models))
+	modelIDsLower := make(map[string]struct{}, len(openai.Models))
+	for _, model := range openai.Models {
+		id := modelString(model, "id")
+		if id == "" {
+			continue
+		}
+		modelsByID[id] = cloneModel(model)
+		modelIDsLower[strings.ToLower(id)] = struct{}{}
+	}
+
+	merged := 0
+	for _, model := range aihubmix.Models {
+		id := modelString(model, "id")
+		lowerID := strings.ToLower(id)
+		if !strings.HasPrefix(lowerID, "gpt-") {
+			continue
+		}
+		if _, exists := modelsByID[id]; exists {
+			continue
+		}
+		if _, exists := modelIDsLower[lowerID]; exists {
+			continue
+		}
+		modelsByID[id] = cloneModel(model)
+		modelIDsLower[lowerID] = struct{}{}
+		merged++
+	}
+
+	if merged == 0 {
+		return
+	}
+
+	provider := cloneProvider(openai)
+	provider.Models = modelsFromIDMap(modelsByID)
+	filtered.Providers["openai"] = provider
+	delete(filtered.Providers, "aihubmix")
+}
+
+func mergeTypeSafeModels(data catalogFile, filtered *catalogFile) {
+	modelsByID := make(map[string]map[string]any)
+	for _, provider := range data.Providers {
+		for _, model := range provider.Models {
+			id := modelString(model, "id")
+			lowerID := strings.ToLower(id)
+			if lowerID != "jev-latest" && !strings.HasPrefix(lowerID, "jev-") {
+				continue
+			}
+			if existing, ok := modelsByID[id]; ok {
+				mergeDefined(existing, cloneModel(model))
+				continue
+			}
+			modelsByID[id] = cloneModel(model)
+		}
+	}
+
+	if len(modelsByID) == 0 {
+		return
+	}
+
+	filtered.Providers["typesafe"] = catalogProvider{
+		ID:          "typesafe",
+		Name:        "TypeSafe",
+		DisplayName: "TypeSafe",
+		Models:      modelsFromIDMap(modelsByID),
+	}
 }
 
 func mapLlamaToMeta(data catalogFile, filtered *catalogFile) {

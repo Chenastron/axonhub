@@ -69,6 +69,84 @@ func TestFilterCatalogProviders(t *testing.T) {
 	require.Equal(t, "tm-canonical", filtered.Providers["thinkingmachines"].Models[0]["id"])
 }
 
+func TestFilterCatalogProviders_MergesGoogleVertexIntoGoogle(t *testing.T) {
+	t.Parallel()
+
+	input := catalogFile{Providers: map[string]catalogProvider{
+		"google": {
+			ID:   "google",
+			Name: "google",
+			Models: []map[string]any{
+				{"id": "gemini-shared", "type": "chat"},
+			},
+		},
+		"google-vertex": {
+			ID:   "google-vertex",
+			Name: "Vertex",
+			Models: []map[string]any{
+				{"id": "gemini-shared", "type": "image"},
+				{"id": "gemini-nano-banana-2.1", "type": "image"},
+			},
+		},
+	}}
+
+	filtered := filterCatalogProviders(input, DefaultCatalogSourceDeveloperIDs)
+	require.Contains(t, filtered.Providers, "google")
+	require.NotContains(t, filtered.Providers, "google-vertex")
+	require.Equal(t, []string{"gemini-nano-banana-2.1", "gemini-shared"}, modelIDs(filtered.Providers["google"].Models))
+	require.Equal(t, "chat", filtered.Providers["google"].Models[1]["type"])
+}
+
+func TestFilterCatalogProviders_MergesAIHubMixGPTModelsIntoOpenAI(t *testing.T) {
+	t.Parallel()
+
+	input := catalogFile{Providers: map[string]catalogProvider{
+		"openai": {
+			ID:   "openai",
+			Name: "OpenAI",
+			Models: []map[string]any{
+				{"id": "gpt-image-2", "type": "image-generation"},
+			},
+		},
+		"aihubmix": {
+			ID:   "aihubmix",
+			Name: "AIHubMix",
+			Models: []map[string]any{
+				{"id": "gpt-image-2", "type": "image-generation"},
+				{"id": "gpt-image-2.6-flare", "type": "image-generation"},
+				{"id": "gpt-image-2.6-sunburst", "type": "image-generation"},
+				{"id": "claude-opus-5", "type": "chat"},
+			},
+		},
+	}}
+
+	filtered := filterCatalogProviders(input, DefaultCatalogSourceDeveloperIDs)
+	require.Contains(t, filtered.Providers, "openai")
+	require.NotContains(t, filtered.Providers, "aihubmix")
+	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"}, modelIDs(filtered.Providers["openai"].Models))
+}
+
+func TestFilterCatalogProviders_MergesTypeSafeModels(t *testing.T) {
+	t.Parallel()
+
+	input := catalogFile{Providers: map[string]catalogProvider{
+		"aihubmix": {
+			ID:   "aihubmix",
+			Name: "AIHubMix",
+			Models: []map[string]any{
+				{"id": "jev-1.14", "type": "chat"},
+				{"id": "jev-latest", "type": "chat"},
+				{"id": "claude-opus-5", "type": "chat"},
+			},
+		},
+	}}
+
+	filtered := filterCatalogProviders(input, DefaultCatalogSourceDeveloperIDs)
+	require.Contains(t, filtered.Providers, "typesafe")
+	require.Equal(t, "TypeSafe", filtered.Providers["typesafe"].Name)
+	require.Equal(t, []string{"jev-1.14", "jev-latest"}, modelIDs(filtered.Providers["typesafe"].Models))
+}
+
 func TestFilterCatalogProviders_MergesUpstreamMetaAndLlama(t *testing.T) {
 	t.Parallel()
 

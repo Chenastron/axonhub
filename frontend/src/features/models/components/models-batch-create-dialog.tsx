@@ -14,7 +14,7 @@ import { DEVELOPER_IDS, DEVELOPER_ICONS } from '../data/constants';
 import { useBulkCreateModels } from '../data/models';
 import { useDevelopersData } from '../data/providers';
 import { isSuggestedModel, withMiniMaxFlash } from '../data/model-suggestions';
-import { type Provider, type ProviderModel, resolveVision } from '../data/providers.schema';
+import { type Provider, type ProviderModel, resolveProviderModelType, resolveVision } from '../data/providers.schema';
 import { deriveReasoningEfforts } from '../data/reasoning-efforts';
 import { CreateModelInput, ModelCard, ModelType, modelTypeSchema } from '../data/schema';
 
@@ -176,7 +176,7 @@ export function ModelsBatchCreateDialog() {
               releaseDate: selectedModel.release_date,
               lastUpdated: selectedModel.last_updated,
             };
-            const normalizedType = selectedModel.type?.replace(/-/g, '_');
+            const normalizedType = resolveProviderModelType(selectedModel.type);
             const modelType = normalizedType && modelTypeSchema.safeParse(normalizedType).success
               ? (normalizedType as ModelType)
               : 'chat' as ModelType;

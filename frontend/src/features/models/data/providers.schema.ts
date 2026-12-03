@@ -117,3 +117,24 @@ export function resolveVision(model: ProviderModel): boolean {
   if (model.vision !== undefined) return model.vision;
   return !!model.modalities?.input?.includes('image');
 }
+
+// Public provider catalogs use several spellings for the same model types.
+// Normalize them to AxonHub's ModelType values.
+export function resolveProviderModelType(type?: string): string | undefined {
+  switch (type?.toLowerCase()) {
+    case 'image':
+    case 'image-generation':
+    case 'image_generation':
+      return 'image_generation';
+    case 'video':
+    case 'video-generation':
+    case 'video_generation':
+      return 'video_generation';
+    case 'chat':
+    case 'embedding':
+    case 'rerank':
+      return type.toLowerCase();
+    default:
+      return undefined;
+  }
+}

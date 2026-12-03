@@ -280,12 +280,14 @@ export function useUpdateModel() {
   const { handleError } = useErrorHandler();
 
   return useMutation({
-    mutationFn: async (variables: { id: string; input: UpdateModelInput; editedPrices?: { field: ReferencePriceField; missing: boolean }[]; expectedVersion?: string }) => {
+    mutationFn: async (variables: { id: string; input: UpdateModelInput; silent?: boolean; editedPrices?: { field: ReferencePriceField; missing: boolean }[]; expectedVersion?: string }) => {
       await graphqlRequest(UPDATE_MODEL_MUTATION, variables);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['models'] });
-      toast.success(t('models.messages.updateSuccess'));
+      if (!variables.silent) {
+        toast.success(t('models.messages.updateSuccess'));
+      }
     },
     onError: (error) => {
       handleError(error, { context: t('models.dialogs.edit.title') });

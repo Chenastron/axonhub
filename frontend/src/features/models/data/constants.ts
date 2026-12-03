@@ -21,6 +21,15 @@ export const DEVELOPER_IDS = [
   'poolside',
   'inclusionai',
   'thinkingmachines',
+  'typesafe',
+];
+
+// Upstream catalog sources that are merged into a visible developer instead of
+// being exposed as a separate developer in the models UI.
+export const CATALOG_SOURCE_DEVELOPER_IDS = [
+  ...DEVELOPER_IDS,
+  'google-vertex',
+  'aihubmix',
 ];
 
 export const DEVELOPER_ICONS: Record<string, string> = {

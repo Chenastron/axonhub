@@ -288,7 +288,7 @@ func buildFilteredCatalog(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("catalog is missing providers")
 	}
 
-	prepared := filterCatalogProviders(data, DefaultDeveloperIDs)
+	prepared := filterCatalogProviders(data, DefaultCatalogSourceDeveloperIDs)
 	if err := mergeExtraModels(&prepared, catalogExtraModelsJSON); err != nil {
 		return nil, fmt.Errorf("merge extra catalog models: %w", err)
 	}
